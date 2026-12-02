@@ -59,25 +59,95 @@ public class Scanner {
         return "";
     }
 
-    static JSONArray fetchScan(Context c) throws Exception {
-        String url = Prefs.screener(c);
-        String page = Http.get(url, null);
-        Matcher m = Pattern.compile("csrf-token\"\\s+content=\"([^\"]+)\"").matcher(page);
-        String token = m.find() ? m.group(1) : "";
-        String clause = Prefs.clause(c).trim();
-        if (clause.isEmpty()) clause = extractClause(page);
-        if (clause.isEmpty()) {
-            throw new Exception("Scan clause kidaikkala. Settings-la Scan clause paste pannunga.");
-        }
+    static final String DEFAULT_SCANLINK = "scanlink:d9f9546c96e0eecf7248b1ab3938f041";
+
+    static String findScanLink(String page) {
+        Matcher m = Pattern.compile("scanlink:[0-9a-fA-F]{16,64}").matcher(page);
+        return m.find() ? m.group() : "";
+    }
+
+    static JSONArray tryPost(Context c, String url, String token, String body, boolean verbose) {
         Map<String, String> h = new HashMap<>();
         h.put("x-csrf-token", token);
         h.put("x-requested-with", "XMLHttpRequest");
         h.put("Referer", url);
-        String res = Http.post("https://chartink.com/screener/process",
-                Http.form("scan_clause", clause),
-                "application/x-www-form-urlencoded; charset=UTF-8", h);
-        JSONArray data = new JSONObject(res).optJSONArray("data");
-        return data == null ? new JSONArray() : data;
+        h.put("Accept", "application/json, text/javascript, */*; q=0.01");
+        try {
+            String res = Http.post("https://chartink.com/screener/process", body,
+                    "application/x-www-form-urlencoded; charset=UTF-8", h);
+            if (verbose) Prefs.log(c, "DRY: post [" + body.substring(0, Math.min(60, body.length()))
+                    + "] -> " + res.substring(0, Math.min(200, res.length())));
+            JSONObject o = new JSONObject(res);
+            JSONArray data = o.optJSONArray("data");
+            if (data == null) return null;
+            if (o.has("scan_error") && !o.optString("scan_error").isEmpty()) return null;
+            return data;
+        } catch (Exception e) {
+            if (verbose) Prefs.log(c, "DRY: post [" + body.substring(0, Math.min(60, body.length()))
+                    + "] error " + e.getMessage());
+            return null;
+        }
+    }
+
+    static JSONArray fetchScan(Context c) throws Exception { return fetchScan(c, false); }
+
+    static JSONArray fetchScan(Context c, boolean verbose) throws Exception {
+        String url = Prefs.screener(c);
+        String page = Http.get(url, null);
+        Matcher m = Pattern.compile("csrf-token\"\\s+content=\"([^\"]+)\"").matcher(page);
+        String token = m.find() ? m.group(1) : "";
+        if (verbose) {
+            int i = page.indexOf("scanlink");
+            Prefs.log(c, "DRY: page len=" + page.length() + " csrf=" + !token.isEmpty()
+                    + " scanlink@" + i + (i >= 0 ? " " + page.substring(Math.max(0, i - 80), Math.min(page.length(), i + 120)) : ""));
+        }
+
+        List<String> bodies = new ArrayList<>();
+        String clause = Prefs.clause(c).trim();
+        if (clause.isEmpty()) clause = extractClause(page);
+        if (!clause.isEmpty() && !clause.startsWith("scanlink:")) {
+            bodies.add(Http.form("scan_clause", clause));
+        } else {
+            String link = clause.startsWith("scanlink:") ? clause : findScanLink(page);
+            if (link.isEmpty() && url.contains("marketscale-trading-intraday-cpr")) link = DEFAULT_SCANLINK;
+            if (link.isEmpty()) {
+                throw new Exception("Scan clause kidaikkala. Settings-la Scan clause paste pannunga.");
+            }
+            String pref = Prefs.get(c, "post_style", "");
+            String[] styles = {"scan_link", "scan_clause", "both"};
+            if (!pref.isEmpty()) bodies.add(bodyFor(pref, link));
+            for (String s : styles) if (!s.equals(pref)) bodies.add(bodyFor(s, link));
+        }
+
+        JSONArray best = null;
+        String bestBody = null;
+        for (String b : bodies) {
+            JSONArray data = tryPost(c, url, token, b, verbose);
+            if (data != null && (best == null || data.length() > best.length())) {
+                best = data;
+                bestBody = b;
+            }
+            if (best != null && best.length() > 0 && !verbose) break;
+        }
+        if (best != null) {
+            String b = bestBody;
+            JSONArray data = best;
+            {
+                if (b.contains("&scan_link=")) Prefs.put(c, "post_style", "both");
+                else if (b.startsWith("scan_link=")) Prefs.put(c, "post_style", "scan_link");
+                else if (b.startsWith("scan_clause=scanlink")) Prefs.put(c, "post_style", "scan_clause");
+                return data;
+            }
+        }
+        throw new Exception("Chartink results edukka mudiyala (hidden filters). Log paarunga.");
+    }
+
+    static String bodyFor(String style, String link) {
+        switch (style) {
+            case "scan_link": return Http.form("scan_link", link);
+            case "scan_clause": return Http.form("scan_clause", link);
+            default: return Http.form("scan_clause", link, "scan_link", link);
+        }
     }
 
     // ---------------- Yahoo price data ----------------
@@ -365,7 +435,7 @@ public class Scanner {
         }
         List<String> syms = new ArrayList<>();
         try {
-            JSONArray rows = fetchScan(c);
+            JSONArray rows = fetchScan(c, true);
             Prefs.log(c, "DRY: chartink OK, rows=" + rows.length());
             Prefs.put(c, "last", "DRY " + rows.length() + " stocks");
             for (int i = 0; i < Math.min(3, rows.length()); i++) {

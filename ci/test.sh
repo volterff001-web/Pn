@@ -13,8 +13,8 @@ sleep 5
 adb exec-out screencap -p > out/2_settings.png
 python3 ci/ui.py type_edit 0 "sk-ant-dummy-ci-key"
 python3 ci/ui.py type_edit 1 "123456:dummy-ci-token"
-adb shell input keyevent 111
-sleep 1
+adb shell input keyevent 4
+sleep 2
 python3 ci/ui.py tap "SAVE" --scroll
 sleep 4
 python3 ci/ui.py tap "START"
