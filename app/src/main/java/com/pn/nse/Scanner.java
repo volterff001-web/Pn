@@ -1,0 +1,363 @@
+package com.pn.nse;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class Scanner {
+
+    static final Object LOCK = new Object();
+
+    static final String E_CHART = "\uD83D\uDCCA";
+    static final String E_GREEN = "\uD83D\uDFE2";
+    static final String E_RED = "\uD83D\uDD34";
+    static final String E_YELLOW = "\uD83D\uDFE1";
+    static final String E_WARN = "\u26A0\uFE0F";
+    static final String E_OK = "\u2705";
+
+    static {
+        try {
+            if (CookieHandler.getDefault() == null) {
+                CookieHandler.setDefault(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    // ---------------- Chartink ----------------
+    static String unescapeHtml(String s) {
+        return s.replace("&quot;", "\"").replace("&#039;", "'").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    }
+
+    static String extractClause(String page) {
+        String t = unescapeHtml(page);
+        Matcher m = Pattern.compile("\"scan_clause\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(t);
+        if (m.find()) {
+            String v = m.group(1);
+            try {
+                v = new JSONObject("{\"v\":\"" + v + "\"}").getString("v");
+            } catch (Exception ignored) { }
+            if (!v.trim().isEmpty()) return v.trim();
+        }
+        m = Pattern.compile("scan_clause\\s*[:=]\\s*'([^']*)'").matcher(t);
+        if (m.find() && !m.group(1).trim().isEmpty()) return m.group(1).trim();
+        m = Pattern.compile("scan-clause=\"([^\"]*)\"").matcher(t);
+        if (m.find() && !m.group(1).trim().isEmpty()) return m.group(1).trim();
+        return "";
+    }
+
+    static JSONArray fetchScan(Context c) throws Exception {
+        String url = Prefs.screener(c);
+        String page = Http.get(url, null);
+        Matcher m = Pattern.compile("csrf-token\"\\s+content=\"([^\"]+)\"").matcher(page);
+        String token = m.find() ? m.group(1) : "";
+        String clause = Prefs.clause(c).trim();
+        if (clause.isEmpty()) clause = extractClause(page);
+        if (clause.isEmpty()) {
+            throw new Exception("Scan clause kidaikkala. Settings-la Scan clause paste pannunga.");
+        }
+        Map<String, String> h = new HashMap<>();
+        h.put("x-csrf-token", token);
+        h.put("x-requested-with", "XMLHttpRequest");
+        h.put("Referer", url);
+        String res = Http.post("https://chartink.com/screener/process",
+                Http.form("scan_clause", clause),
+                "application/x-www-form-urlencoded; charset=UTF-8", h);
+        JSONArray data = new JSONObject(res).optJSONArray("data");
+        return data == null ? new JSONArray() : data;
+    }
+
+    // ---------------- Yahoo price data ----------------
+    static JSONObject chart(String sym, String interval, String range) throws Exception {
+        String url = "https://query1.finance.yahoo.com/v8/finance/chart/" + Http.enc(sym + ".NS")
+                + "?interval=" + interval + "&range=" + range;
+        return new JSONObject(Http.get(url, null)).getJSONObject("chart")
+                .getJSONArray("result").getJSONObject(0);
+    }
+
+    static double[] arr(JSONObject q, String k) {
+        JSONArray a = q.optJSONArray(k);
+        int n = a == null ? 0 : a.length();
+        double[] d = new double[n];
+        for (int i = 0; i < n; i++) d[i] = a.isNull(i) ? Double.NaN : a.optDouble(i, Double.NaN);
+        return d;
+    }
+
+    static double r2(double x) { return Math.round(x * 100.0) / 100.0; }
+
+    static JSONObject stockData(String sym) throws Exception {
+        JSONObject d = chart(sym, "1d", "10d");
+        JSONArray dts = d.optJSONArray("timestamp");
+        JSONObject dq = d.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0);
+        double[] dh = arr(dq, "high"), dl = arr(dq, "low"), dc = arr(dq, "close");
+        List<Integer> valid = new ArrayList<>();
+        for (int i = 0; i < dc.length && dts != null && i < dts.length(); i++) {
+            if (!Double.isNaN(dh[i]) && !Double.isNaN(dl[i]) && !Double.isNaN(dc[i])) valid.add(i);
+        }
+        if (valid.size() < 2) return null;
+        int last = valid.get(valid.size() - 1);
+        String lastDate = Sched.fmt(dts.getLong(last) * 1000L, "yyyy-MM-dd");
+        int prev = lastDate.equals(Sched.todayStr()) ? valid.get(valid.size() - 2) : last;
+        double H = dh[prev], L = dl[prev], C = dc[prev];
+        double P = (H + L + C) / 3, BC = (H + L) / 2, TC = 2 * P - BC;
+        if (BC > TC) { double t = BC; BC = TC; TC = t; }
+
+        JSONObject in = chart(sym, "5m", "1d");
+        JSONObject iq = in.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0);
+        double[] o = arr(iq, "open"), h = arr(iq, "high"), l = arr(iq, "low"), cl = arr(iq, "close"), v = arr(iq, "volume");
+        double sumPV = 0, sumV = 0, dayHigh = -1, dayLow = Double.MAX_VALUE, open = Double.NaN, ltp = Double.NaN;
+        List<Double> closes = new ArrayList<>();
+        for (int i = 0; i < cl.length; i++) {
+            if (Double.isNaN(cl[i]) || Double.isNaN(h[i]) || Double.isNaN(l[i])) continue;
+            if (Double.isNaN(open) && i < o.length && !Double.isNaN(o[i])) open = o[i];
+            double vol = i < v.length && !Double.isNaN(v[i]) ? v[i] : 0;
+            double tp = (h[i] + l[i] + cl[i]) / 3;
+            sumPV += tp * vol;
+            sumV += vol;
+            dayHigh = Math.max(dayHigh, h[i]);
+            dayLow = Math.min(dayLow, l[i]);
+            ltp = cl[i];
+            closes.add(cl[i]);
+        }
+        if (Double.isNaN(ltp)) return null;
+
+        JSONObject r = new JSONObject();
+        r.put("ltp", r2(ltp));
+        r.put("change_pct", r2((ltp - C) / C * 100));
+        if (!Double.isNaN(open)) r.put("day_open", r2(open));
+        r.put("day_high", r2(dayHigh));
+        r.put("day_low", r2(dayLow));
+        r.put("vwap", sumV > 0 ? (Object) r2(sumPV / sumV) : JSONObject.NULL);
+        r.put("prev_high", r2(H));
+        r.put("prev_low", r2(L));
+        r.put("prev_close", r2(C));
+        r.put("cpr_pivot", r2(P));
+        r.put("cpr_bc", r2(BC));
+        r.put("cpr_tc", r2(TC));
+        r.put("cpr_width_pct", r2((TC - BC) / P * 100));
+        r.put("r1", r2(2 * P - L));
+        r.put("s1", r2(2 * P - H));
+        JSONArray last6 = new JSONArray();
+        for (int i = Math.max(0, closes.size() - 6); i < closes.size(); i++) last6.put(r2(closes.get(i)));
+        r.put("last_6_closes_5m", last6);
+        return r;
+    }
+
+    // ---------------- Haiku ----------------
+    static final String PROMPT =
+            "Nee oru NSE intraday technical analyst. Keela irukkura data-vai mattum vechchu analysis pannu.\n"
+            + "ONLY oru JSON array return pannu, vera text vendaam. Ovvoru stock-kkum oru item:\n"
+            + "{\"symbol\": \"SYMBOL\", \"bias\": \"Bullish\" or \"Bearish\" or \"Sideways\",\n"
+            + " \"summary\": \"3-4 short lines Tanglish (Tamil in English letters): price CPR (bc/tc) & VWAP-ku mela ah keela ah, "
+            + "support/resistance (data la irukkura numbers mattum), risk warning\"}\n"
+            + "Data la illaadha vishayatha kandupidikkaadha. \"Urudhi\", \"sure profit\" maadhiri words use pannaadha.\n\n"
+            + "DATA:\n";
+
+    static JSONArray analyse(Context c, JSONArray payload) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("model", Prefs.model(c));
+        body.put("max_tokens", Math.min(2500, 300 * payload.length() + 200));
+        JSONArray msgs = new JSONArray();
+        JSONObject m = new JSONObject();
+        m.put("role", "user");
+        m.put("content", PROMPT + payload.toString());
+        msgs.put(m);
+        body.put("messages", msgs);
+
+        Map<String, String> h = new HashMap<>();
+        h.put("x-api-key", Prefs.claudeKey(c));
+        h.put("anthropic-version", "2023-06-01");
+        String res = Http.post("https://api.anthropic.com/v1/messages", body.toString(), "application/json", h);
+
+        JSONArray content = new JSONObject(res).getJSONArray("content");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < content.length(); i++) {
+            JSONObject b = content.getJSONObject(i);
+            if ("text".equals(b.optString("type"))) sb.append(b.optString("text"));
+        }
+        String txt = sb.toString().trim().replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
+
+        JSONArray items = null;
+        try {
+            items = new JSONArray(txt);
+        } catch (Exception e) {
+            int a = txt.indexOf('['), z = txt.lastIndexOf(']');
+            if (a >= 0 && z > a) {
+                try { items = new JSONArray(txt.substring(a, z + 1)); } catch (Exception ignored) { }
+            }
+            if (items == null && txt.startsWith("{")) {
+                try { items = new JSONArray().put(new JSONObject(txt)); } catch (Exception ignored) { }
+            }
+        }
+        if (items == null || items.length() == 0) {
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < payload.length(); i++) {
+                if (i > 0) names.append(", ");
+                names.append(payload.getJSONObject(i).optString("symbol"));
+            }
+            JSONObject one = new JSONObject();
+            one.put("symbol", names.toString());
+            one.put("bias", "-");
+            one.put("summary", txt);
+            items = new JSONArray().put(one);
+        }
+        return items;
+    }
+
+    // ---------------- Telegram ----------------
+    static String esc(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    static String emoji(String bias) {
+        String b = bias.toLowerCase();
+        if (b.startsWith("bull")) return E_GREEN;
+        if (b.startsWith("bear")) return E_RED;
+        return E_YELLOW;
+    }
+
+    static List<String> split(String text, int limit) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String para : text.split("\n\n")) {
+            if (cur.length() > 0 && cur.length() + para.length() + 2 > limit) {
+                parts.add(cur.toString());
+                cur.setLength(0);
+            }
+            if (cur.length() > 0) cur.append("\n\n");
+            cur.append(para);
+        }
+        if (cur.length() > 0) parts.add(cur.toString());
+        return parts;
+    }
+
+    static boolean tg(Context c, String html) {
+        String token = Prefs.tgToken(c), chat = Prefs.chatId(c);
+        if (!Prefs.tgOn(c)) return false;
+        if (token.isEmpty() || chat.isEmpty()) {
+            Prefs.log(c, "Telegram token / chat id illa");
+            return false;
+        }
+        boolean ok = true;
+        for (String chunk : split(html, 3500)) {
+            try {
+                Http.post("https://api.telegram.org/bot" + token + "/sendMessage",
+                        Http.form("chat_id", chat, "text", chunk, "parse_mode", "HTML",
+                                "disable_web_page_preview", "true"),
+                        "application/x-www-form-urlencoded", null);
+            } catch (Exception e) {
+                ok = false;
+                Prefs.log(c, "Telegram error: " + e.getMessage());
+            }
+        }
+        return ok;
+    }
+
+    // ---------------- main run ----------------
+    static void run(Context c, boolean manual) throws Exception {
+        synchronized (LOCK) {
+            if (Prefs.claudeKey(c).isEmpty()) throw new Exception("Settings-la Claude API key podunga");
+            Prefs.log(c, "Chartink check panren...");
+            JSONArray rows = fetchScan(c);
+            String now = Sched.nowStr("HH:mm");
+            Prefs.put(c, "last", now + "  (" + rows.length() + " stocks)");
+            Prefs.log(c, "Scanner la " + rows.length() + " stocks");
+
+            JSONObject today = Prefs.today(c);
+            JSONArray syms = today.getJSONArray("symbols");
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < syms.length(); i++) seen.add(syms.getString(i));
+
+            JSONArray payload = new JSONArray();
+            List<String> newSyms = new ArrayList<>();
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject r = rows.getJSONObject(i);
+                String sym = r.optString("nsecode", "").trim();
+                if (sym.isEmpty() || seen.contains(sym) || newSyms.contains(sym)) continue;
+                JSONObject p = new JSONObject();
+                p.put("symbol", sym);
+                p.put("scanner_close", r.opt("close"));
+                p.put("scanner_change_pct", r.opt("per_chg"));
+                p.put("scanner_volume", r.opt("volume"));
+                try {
+                    JSONObject d = stockData(sym);
+                    p.put("data", d == null ? JSONObject.NULL : d);
+                } catch (Exception e) {
+                    Prefs.log(c, sym + " data error: " + e.getMessage());
+                    p.put("data", JSONObject.NULL);
+                }
+                payload.put(p);
+                newSyms.add(sym);
+            }
+
+            if (payload.length() == 0) {
+                Prefs.log(c, "Puthu signal illa");
+                if (manual) {
+                    Notify.signal(c, "PN NSE", "Puthu signal illa (" + rows.length() + " stocks scanner la)");
+                }
+                return;
+            }
+
+            Prefs.log(c, "Haiku: " + String.join(", ", newSyms));
+            JSONArray items = analyse(c, payload);
+
+            Map<String, String> ltp = new HashMap<>();
+            for (int i = 0; i < payload.length(); i++) {
+                JSONObject p = payload.getJSONObject(i);
+                JSONObject d = p.optJSONObject("data");
+                Object val = (d != null && d.has("ltp")) ? d.opt("ltp") : p.opt("scanner_close");
+                ltp.put(p.getString("symbol"), String.valueOf(val));
+            }
+
+            JSONArray sigs = today.getJSONArray("signals");
+            StringBuilder msg = new StringBuilder("<b>" + E_CHART + " PN NSE - CPR scan "
+                    + Sched.nowStr("dd-MM HH:mm") + "</b>");
+            StringBuilder plain = new StringBuilder();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                String sym = it.optString("symbol", "?");
+                String bias = it.optString("bias", "-");
+                String sum = it.optString("summary", "");
+                String e = emoji(bias);
+                JSONObject s = new JSONObject();
+                s.put("time", now);
+                s.put("symbol", sym);
+                s.put("ltp", ltp.containsKey(sym) ? ltp.get(sym) : "-");
+                s.put("bias", bias);
+                s.put("summary", sum);
+                sigs.put(s);
+                msg.append("\n\n").append(e).append(" <b>").append(esc(sym)).append("</b> - ")
+                        .append(esc(bias)).append("\n").append(esc(sum));
+                plain.append(e).append(" ").append(sym).append(" - ").append(bias).append("\n");
+            }
+            msg.append("\n\n").append(E_WARN).append(" Idhu AI analysis mattum, urudhi illa. Stop-loss podunga.");
+            for (String s : newSyms) syms.put(s);
+            Prefs.saveToday(c, today);
+
+            if (Prefs.notifOn(c)) {
+                Notify.signal(c, "PN NSE - " + items.length() + " puthu signal", plain.toString().trim());
+            }
+            tg(c, msg.toString());
+            Prefs.log(c, "Mudinjadhu");
+        }
+    }
+
+    static void test(Context c) {
+        Notify.signal(c, "PN NSE", E_OK + " Test notification work aagudhu!");
+        boolean ok = tg(c, E_OK + " PN NSE test message. Telegram alerts work aagudhu!");
+        Prefs.log(c, ok ? "Test alert anuppiyaachu" : "Test: Telegram anuppala (Log paarunga / Settings check pannunga)");
+    }
+}
