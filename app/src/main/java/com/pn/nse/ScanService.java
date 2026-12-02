@@ -26,12 +26,14 @@ public class ScanService extends Service {
         }
         final boolean manual = intent != null && intent.getBooleanExtra("manual", false);
         final boolean test = intent != null && intent.getBooleanExtra("test", false);
+        final boolean dry = intent != null && intent.getBooleanExtra("dry", false);
         new Thread(() -> {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pn:scan");
             wl.acquire(5 * 60 * 1000L);
             try {
-                if (test) Scanner.test(this);
+                if (dry) Scanner.dry(this);
+                else if (test) Scanner.test(this);
                 else Scanner.run(this, manual);
             } catch (Throwable t) {
                 Prefs.log(this, "Error: " + t.getMessage());

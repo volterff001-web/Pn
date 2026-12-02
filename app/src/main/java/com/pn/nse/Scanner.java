@@ -355,6 +355,39 @@ public class Scanner {
         }
     }
 
+    // Self-test without Claude / Telegram (used by CI emulator test)
+    static void dry(Context c) {
+        try {
+            Prefs.log(c, "DRY: next slot = "
+                    + Sched.fmt(Sched.nextSlot(c, System.currentTimeMillis()), "EEE dd-MM HH:mm"));
+        } catch (Exception e) {
+            Prefs.log(c, "DRY: schedule error " + e);
+        }
+        List<String> syms = new ArrayList<>();
+        try {
+            JSONArray rows = fetchScan(c);
+            Prefs.log(c, "DRY: chartink OK, rows=" + rows.length());
+            Prefs.put(c, "last", "DRY " + rows.length() + " stocks");
+            for (int i = 0; i < Math.min(3, rows.length()); i++) {
+                JSONObject r = rows.getJSONObject(i);
+                Prefs.log(c, "DRY: row " + r.toString());
+                syms.add(r.optString("nsecode"));
+            }
+        } catch (Exception e) {
+            Prefs.log(c, "DRY: chartink error " + e);
+        }
+        if (syms.isEmpty()) syms.add("SBIN");
+        for (String s : syms) {
+            try {
+                JSONObject d = stockData(s);
+                Prefs.log(c, "DRY: yahoo " + s + " = " + d);
+            } catch (Exception e) {
+                Prefs.log(c, "DRY: yahoo " + s + " error " + e);
+            }
+        }
+        Prefs.log(c, "DRY: done");
+    }
+
     static void test(Context c) {
         Notify.signal(c, "PN NSE", E_OK + " Test notification work aagudhu!");
         boolean ok = tg(c, E_OK + " PN NSE test message. Telegram alerts work aagudhu!");
