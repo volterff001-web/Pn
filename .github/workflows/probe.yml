@@ -1,0 +1,30 @@
+name: Probe
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch chartink
+        run: |
+          mkdir -p out
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+          curl -s -c jar.txt -A "$UA" https://chartink.com/screener/marketscale-trading-intraday-cpr -o out/page.html
+          grep -oE 'src="[^"]+\.js[^"]*"' out/page.html > out/scripts.txt || true
+          for s in $(grep -oE '/build/[^"]+\.js|/js/[^"]+\.js|https://chartink.com/[^"]+\.js' out/page.html | sort -u | head -20); do
+            case "$s" in http*) u="$s";; *) u="https://chartink.com$s";; esac
+            f=out/js_$(echo "$s" | tr '/:?=' '____' | tail -c 80)
+            curl -s -A "$UA" "$u" -o "$f"
+          done
+          ls -la out
+      - name: Save
+        run: |
+          git init -q r && cd r
+          cp -r ../out .
+          git config user.name pn-bot; git config user.email pn-bot@users.noreply.github.com
+          git checkout -q -b probe-results
+          git add -A && git commit -qm probe
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" probe-results
