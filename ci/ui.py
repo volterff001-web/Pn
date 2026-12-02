@@ -47,7 +47,7 @@ if cmd == "tap":
             print("tapped", txt)
             sys.exit(0)
         if scroll:
-            sh("input", "swipe", "500", "1500", "500", "300", "300")
+            sh("input", "swipe", "160", "560", "160", "120", "300")
         time.sleep(2)
     print("NOT FOUND", txt)
 elif cmd == "type_edit":
