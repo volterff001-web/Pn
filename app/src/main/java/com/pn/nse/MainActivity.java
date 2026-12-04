@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
-    static final String VERSION = "v1.3";
+    static final String VERSION = "v1.4";
     static final int GOLD = 0xFFD4AF37, BG = 0xFF111111, PANEL = 0xFF1C1C1C, FG = 0xFFEEEEEE;
     static final int GREEN = 0xFF27AE60, RED = 0xFFC0392B, GREY = 0xFF8A8A8A;
 
@@ -223,7 +223,8 @@ public class MainActivity extends Activity {
                 final JSONObject s = sigs.getJSONObject(i);
                 String bias = s.optString("bias", "-");
                 String b = bias.toLowerCase();
-                int col = b.startsWith("bull") ? 0xFF2ECC71 : b.startsWith("bear") ? 0xFFE74C3C : 0xFFF1C40F;
+                int col = (b.startsWith("bull") || b.startsWith("buy")) ? 0xFF2ECC71
+                        : (b.startsWith("bear") || b.startsWith("sell")) ? 0xFFE74C3C : 0xFFF1C40F;
                 TextView r = text(s.optString("time") + "   " + Scanner.emoji(bias) + "  "
                         + s.optString("symbol") + "   " + s.optString("ltp") + "   " + bias, 16, col, true);
                 r.setBackgroundColor(PANEL);

@@ -193,12 +193,15 @@ public class Scanner {
 
     // ---------------- Haiku ----------------
     static final String PROMPT =
-            "Nee oru NSE intraday technical analyst. Keela irukkura data-vai mattum vechchu analysis pannu.\n"
-            + "report tool-ah use panni ovvoru stock-kkum oru item kudu:\n"
-            + "{\"symbol\": \"SYMBOL\", \"bias\": \"Bullish\" or \"Bearish\" or \"Sideways\",\n"
-            + " \"summary\": \"2-3 short lines Tanglish (Tamil in English letters): price CPR (bc/tc) & VWAP-ku mela ah keela ah, "
-            + "support/resistance (data la irukkura numbers mattum), risk warning\"}\n"
-            + "Data la illaadha vishayatha kandupidikkaadha. \"Urudhi\", \"sure profit\" maadhiri words use pannaadha.\n\n"
+            "Nee oru NSE intraday CPR + VWAP technical analyst. Keela irukkura data-vai mattum vechchu, "
+            + "report tool-la ovvoru stock-kkum oru item kudu:\n"
+            + "- action: BUY / SELL / WAIT. Guide: price CPR tc-kkum VWAP-kkum mela = BUY; "
+            + "CPR bc-kkum VWAP-kkum keela = SELL; matha ellaam (naduvula, mixed, data illa) = WAIT.\n"
+            + "- price: ltp. sl: BUY-ku price-kku keela irukkura nearest level (tc / VWAP / S1), "
+            + "SELL-ku price-kku mela irukkura nearest level (bc / VWAP / R1). "
+            + "target: BUY-ku R1 illa day high, SELL-ku S1 illa day low. WAIT-ku sl, target 0.\n"
+            + "- reason: oru short line Tanglish (Tamil in English letters).\n"
+            + "Data-la irukkura numbers mattum use pannu. \"Urudhi\", \"sure profit\" maadhiri words use pannaadha.\n\n"
             + "DATA:\n";
 
     static JSONObject reportTool() throws Exception {
@@ -206,12 +209,15 @@ public class Scanner {
         item.put("type", "object");
         JSONObject props = new JSONObject();
         props.put("symbol", new JSONObject().put("type", "string"));
-        props.put("bias", new JSONObject().put("type", "string")
-                .put("enum", new JSONArray().put("Bullish").put("Bearish").put("Sideways")));
-        props.put("summary", new JSONObject().put("type", "string")
-                .put("description", "2-3 short lines Tanglish"));
+        props.put("action", new JSONObject().put("type", "string")
+                .put("enum", new JSONArray().put("BUY").put("SELL").put("WAIT")));
+        props.put("price", new JSONObject().put("type", "number"));
+        props.put("sl", new JSONObject().put("type", "number"));
+        props.put("target", new JSONObject().put("type", "number"));
+        props.put("reason", new JSONObject().put("type", "string")
+                .put("description", "oru short line Tanglish"));
         item.put("properties", props);
-        item.put("required", new JSONArray().put("symbol").put("bias").put("summary"));
+        item.put("required", new JSONArray().put("symbol").put("action").put("price").put("sl").put("target").put("reason"));
 
         JSONObject schema = new JSONObject();
         schema.put("type", "object");
@@ -287,8 +293,8 @@ public class Scanner {
 
     static String emoji(String bias) {
         String b = bias.toLowerCase();
-        if (b.startsWith("bull")) return E_GREEN;
-        if (b.startsWith("bear")) return E_RED;
+        if (b.startsWith("bull") || b.startsWith("buy")) return E_GREEN;
+        if (b.startsWith("bear") || b.startsWith("sell")) return E_RED;
         return E_YELLOW;
     }
 
@@ -413,38 +419,64 @@ public class Scanner {
             }
 
             JSONArray sigs = today.getJSONArray("signals");
-            StringBuilder msg = new StringBuilder("<b>" + E_CHART + " PN NSE - CPR scan "
-                    + Sched.nowStr("dd-MM HH:mm") + "</b>");
+            StringBuilder msg = new StringBuilder("<b>" + E_CHART + " PN NSE " + Sched.nowStr("HH:mm") + "</b>");
             StringBuilder plain = new StringBuilder();
+            List<String> waits = new ArrayList<>();
+            int calls = 0;
             for (int i = 0; i < items.length(); i++) {
                 JSONObject it = items.getJSONObject(i);
                 String sym = it.optString("symbol", "?");
-                String bias = it.optString("bias", "-");
-                String sum = it.optString("summary", "");
-                String e = emoji(bias);
+                String act = it.optString("action", it.optString("bias", "WAIT")).toUpperCase();
+                String price = num(it.opt("price"), ltp.containsKey(sym) ? ltp.get(sym) : "-");
+                String sl = num(it.opt("sl"), "-");
+                String tgt = num(it.opt("target"), "-");
+                String reason = it.optString("reason", it.optString("summary", ""));
+                boolean trade = act.startsWith("BUY") || act.startsWith("SELL");
+                String levels = trade ? ("Price " + price + "  |  SL " + sl + "  |  Target " + tgt) : ("Price " + price);
                 JSONObject s = new JSONObject();
                 s.put("time", now);
                 s.put("symbol", sym);
-                s.put("ltp", ltp.containsKey(sym) ? ltp.get(sym) : "-");
-                s.put("bias", bias);
-                s.put("summary", sum);
+                s.put("ltp", price);
+                s.put("bias", act);
+                s.put("summary", levels + "\n" + reason);
                 sigs.put(s);
-                msg.append("\n\n").append(e).append(" <b>").append(esc(sym)).append("</b> - ")
-                        .append(esc(bias)).append("\n").append(esc(sum));
-                plain.append(e).append(" ").append(sym).append(" - ").append(bias).append("\n");
+                if (trade) {
+                    calls++;
+                    msg.append("\n\n").append(emoji(act)).append(" <b>").append(esc(sym)).append(" - ")
+                            .append(act).append("</b>\n").append(esc(levels));
+                    if (!reason.isEmpty()) msg.append("\n<i>").append(esc(reason)).append("</i>");
+                    plain.append(emoji(act)).append(" ").append(sym).append(" ").append(act)
+                            .append(" @ ").append(price).append("  SL ").append(sl).append("\n");
+                } else {
+                    waits.add(sym);
+                }
             }
-            msg.append("\n\n").append(E_WARN).append(" Idhu AI analysis mattum, urudhi illa. Stop-loss podunga.");
+            if (!waits.isEmpty()) {
+                msg.append("\n\n").append(E_YELLOW).append(" WAIT: ").append(esc(String.join(", ", waits)));
+            }
+            msg.append("\n\n").append(E_WARN).append(" AI signal mattum, urudhi illa. SL kandippa podunga.");
             msg.append("\nAdutha check: ").append(nextStr(c));
             for (String s : newSyms) syms.put(s);
             Prefs.saveToday(c, today);
 
             if (Prefs.notifOn(c)) {
-                Notify.signal(c, "PN NSE - " + items.length() + " puthu signal", plain.toString().trim());
+                Notify.signal(c, "PN NSE - " + calls + " BUY/SELL, " + waits.size() + " WAIT",
+                        plain.length() > 0 ? plain.toString().trim() : "WAIT: " + String.join(", ", waits));
             }
             tg(c, msg.toString());
             Prefs.log(c, "Mudinjadhu");
             summaryIfLast(c, manual);
         }
+    }
+
+    static String num(Object o, String dflt) {
+        if (o instanceof Number) {
+            double d = ((Number) o).doubleValue();
+            if (d == 0) return dflt;
+            return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(Math.round(d * 100.0) / 100.0);
+        }
+        if (o instanceof String && !((String) o).isEmpty()) return (String) o;
+        return dflt;
     }
 
     static String nextStr(Context c) {
@@ -472,15 +504,15 @@ public class Scanner {
             for (int i = 0; i < sigs.length(); i++) {
                 JSONObject s = sigs.getJSONObject(i);
                 String b = s.optString("bias", "").toLowerCase();
-                if (b.startsWith("bull")) bull++;
-                else if (b.startsWith("bear")) bear++;
+                if (b.startsWith("bull") || b.startsWith("buy")) bull++;
+                else if (b.startsWith("bear") || b.startsWith("sell")) bear++;
                 else side++;
                 if (i > 0) names.append(", ");
                 names.append(emoji(s.optString("bias", ""))).append(" ").append(esc(s.optString("symbol")));
             }
             tg(c, E_LIST + " <b>PN NSE - Inniki summary</b>\n"
-                    + "Mottham " + sigs.length() + " signals: " + E_GREEN + " " + bull + " Bullish, "
-                    + E_RED + " " + bear + " Bearish, " + E_YELLOW + " " + side + " Sideways\n"
+                    + "Mottham " + sigs.length() + " signals: " + E_GREEN + " " + bull + " BUY, "
+                    + E_RED + " " + bear + " SELL, " + E_YELLOW + " " + side + " WAIT\n"
                     + (names.length() > 0 ? names + "\n" : "")
                     + "Adutha check: " + Sched.fmt(t, "EEE dd-MM HH:mm"));
         } catch (Exception e) {
