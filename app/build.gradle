@@ -14,8 +14,21 @@ android {
         versionName "1.2"
     }
 
+    signingConfigs {
+        pn {
+            storeFile file('pn-nse.keystore')
+            storePassword 'pnnse123'
+            keyAlias 'pn'
+            keyPassword 'pnnse123'
+        }
+    }
+
     buildTypes {
-        release { minifyEnabled false }
+        debug { signingConfig signingConfigs.pn }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.pn
+        }
     }
 
     compileOptions {
