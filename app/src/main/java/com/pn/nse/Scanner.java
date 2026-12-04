@@ -188,6 +188,24 @@ public class Scanner {
         JSONArray last6 = new JSONArray();
         for (int i = Math.max(0, closes.size() - 6); i < closes.size(); i++) last6.put(r2(closes.get(i)));
         r.put("last_6_closes_5m", last6);
+
+        // last closed 5-min candle (forming candle-ah vidu)
+        JSONArray its = in.optJSONArray("timestamp");
+        long nowSec = System.currentTimeMillis() / 1000L;
+        for (int i = cl.length - 1; i >= 0 && its != null && i < its.length(); i--) {
+            if (Double.isNaN(cl[i]) || Double.isNaN(h[i]) || Double.isNaN(l[i]) || i >= o.length || Double.isNaN(o[i])) continue;
+            long ts = its.getLong(i);
+            if (ts + 300 > nowSec) continue;
+            JSONObject cd = new JSONObject();
+            cd.put("time", Sched.fmt(ts * 1000L, "HH:mm"));
+            cd.put("open", r2(o[i]));
+            cd.put("high", r2(h[i]));
+            cd.put("low", r2(l[i]));
+            cd.put("close", r2(cl[i]));
+            cd.put("volume", i < v.length && !Double.isNaN(v[i]) ? (long) v[i] : 0);
+            r.put("last_candle_5m", cd);
+            break;
+        }
         return r;
     }
 
@@ -370,24 +388,44 @@ public class Scanner {
 
             JSONArray payload = new JSONArray();
             List<String> newSyms = new ArrayList<>();
+            List<String> done = new ArrayList<>();
+            StringBuilder candleLog = new StringBuilder();
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject r = rows.getJSONObject(i);
                 String sym = r.optString("nsecode", "").trim();
-                if (sym.isEmpty() || seen.contains(sym) || newSyms.contains(sym)) continue;
+                if (sym.isEmpty() || done.contains(sym)) continue;
+                done.add(sym);
+                JSONObject d = null;
+                try {
+                    d = stockData(sym);
+                } catch (Exception e) {
+                    Prefs.log(c, sym + " data error: " + e.getMessage());
+                }
+                JSONObject cd = d == null ? null : d.optJSONObject("last_candle_5m");
+                candleLog.append("\n  ").append(seen.contains(sym) ? "  " : "* ").append(sym);
+                if (cd != null) {
+                    candleLog.append("  ").append(cd.optString("time"))
+                            .append("  O ").append(cd.opt("open"))
+                            .append("  H ").append(cd.opt("high"))
+                            .append("  L ").append(cd.opt("low"))
+                            .append("  C ").append(cd.opt("close"))
+                            .append("  V ").append(cd.opt("volume"));
+                    if (d.has("vwap") && !d.isNull("vwap")) candleLog.append("  VWAP ").append(d.opt("vwap"));
+                } else {
+                    candleLog.append("  candle data illa");
+                }
+                if (seen.contains(sym)) continue;
                 JSONObject p = new JSONObject();
                 p.put("symbol", sym);
                 p.put("scanner_close", r.opt("close"));
                 p.put("scanner_change_pct", r.opt("per_chg"));
                 p.put("scanner_volume", r.opt("volume"));
-                try {
-                    JSONObject d = stockData(sym);
-                    p.put("data", d == null ? JSONObject.NULL : d);
-                } catch (Exception e) {
-                    Prefs.log(c, sym + " data error: " + e.getMessage());
-                    p.put("data", JSONObject.NULL);
-                }
+                p.put("data", d == null ? JSONObject.NULL : d);
                 payload.put(p);
                 newSyms.add(sym);
+            }
+            if (candleLog.length() > 0) {
+                Prefs.log(c, "5-min candle (* = puthu stock):" + candleLog);
             }
 
             if (payload.length() == 0) {

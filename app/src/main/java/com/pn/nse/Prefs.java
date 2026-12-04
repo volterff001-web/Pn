@@ -57,7 +57,7 @@ public class Prefs {
     static synchronized void log(Context c, String msg) {
         String line = Sched.nowStr("dd-MM HH:mm:ss") + "  " + msg;
         String all = line + "\n" + get(c, "log", "");
-        if (all.length() > 15000) all = all.substring(0, 15000);
+        if (all.length() > 40000) all = all.substring(0, 40000);
         put(c, "log", all);
         android.util.Log.i("PN", msg);
     }
