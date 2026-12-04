@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
-    static final String VERSION = "v1.2";
+    static final String VERSION = "v1.3";
     static final int GOLD = 0xFFD4AF37, BG = 0xFF111111, PANEL = 0xFF1C1C1C, FG = 0xFFEEEEEE;
     static final int GREEN = 0xFF27AE60, RED = 0xFFC0392B, GREY = 0xFF8A8A8A;
 

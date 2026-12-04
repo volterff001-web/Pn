@@ -194,61 +194,89 @@ public class Scanner {
     // ---------------- Haiku ----------------
     static final String PROMPT =
             "Nee oru NSE intraday technical analyst. Keela irukkura data-vai mattum vechchu analysis pannu.\n"
-            + "ONLY oru JSON array return pannu, vera text vendaam. Ovvoru stock-kkum oru item:\n"
+            + "report tool-ah use panni ovvoru stock-kkum oru item kudu:\n"
             + "{\"symbol\": \"SYMBOL\", \"bias\": \"Bullish\" or \"Bearish\" or \"Sideways\",\n"
-            + " \"summary\": \"3-4 short lines Tanglish (Tamil in English letters): price CPR (bc/tc) & VWAP-ku mela ah keela ah, "
+            + " \"summary\": \"2-3 short lines Tanglish (Tamil in English letters): price CPR (bc/tc) & VWAP-ku mela ah keela ah, "
             + "support/resistance (data la irukkura numbers mattum), risk warning\"}\n"
             + "Data la illaadha vishayatha kandupidikkaadha. \"Urudhi\", \"sure profit\" maadhiri words use pannaadha.\n\n"
             + "DATA:\n";
 
+    static JSONObject reportTool() throws Exception {
+        JSONObject item = new JSONObject();
+        item.put("type", "object");
+        JSONObject props = new JSONObject();
+        props.put("symbol", new JSONObject().put("type", "string"));
+        props.put("bias", new JSONObject().put("type", "string")
+                .put("enum", new JSONArray().put("Bullish").put("Bearish").put("Sideways")));
+        props.put("summary", new JSONObject().put("type", "string")
+                .put("description", "2-3 short lines Tanglish"));
+        item.put("properties", props);
+        item.put("required", new JSONArray().put("symbol").put("bias").put("summary"));
+
+        JSONObject schema = new JSONObject();
+        schema.put("type", "object");
+        schema.put("properties", new JSONObject().put("items",
+                new JSONObject().put("type", "array").put("items", item)));
+        schema.put("required", new JSONArray().put("items"));
+
+        JSONObject tool = new JSONObject();
+        tool.put("name", "report");
+        tool.put("description", "Ovvoru stock-kkum analysis result");
+        tool.put("input_schema", schema);
+        return tool;
+    }
+
+    static JSONArray salvage(String txt) {
+        JSONArray out = new JSONArray();
+        Matcher m = Pattern.compile("\\{[^{}]*\"symbol\"[^{}]*\\}").matcher(txt);
+        while (m.find()) {
+            try { out.put(new JSONObject(m.group())); } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
     static JSONArray analyse(Context c, JSONArray payload) throws Exception {
         JSONObject body = new JSONObject();
         body.put("model", Prefs.model(c));
-        body.put("max_tokens", Math.min(2500, 300 * payload.length() + 200));
+        body.put("max_tokens", Math.min(8000, 400 * payload.length() + 600));
         JSONArray msgs = new JSONArray();
         JSONObject m = new JSONObject();
         m.put("role", "user");
         m.put("content", PROMPT + payload.toString());
         msgs.put(m);
         body.put("messages", msgs);
+        body.put("tools", new JSONArray().put(reportTool()));
+        body.put("tool_choice", new JSONObject().put("type", "tool").put("name", "report"));
 
         Map<String, String> h = new HashMap<>();
         h.put("x-api-key", Prefs.claudeKey(c));
         h.put("anthropic-version", "2023-06-01");
         String res = Http.post("https://api.anthropic.com/v1/messages", body.toString(), "application/json", h);
 
-        JSONArray content = new JSONObject(res).getJSONArray("content");
+        JSONObject r = new JSONObject(res);
+        String stop = r.optString("stop_reason");
+        JSONArray content = r.getJSONArray("content");
+        JSONArray items = null;
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < content.length(); i++) {
             JSONObject b = content.getJSONObject(i);
-            if ("text".equals(b.optString("type"))) sb.append(b.optString("text"));
-        }
-        String txt = sb.toString().trim().replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "").trim();
-
-        JSONArray items = null;
-        try {
-            items = new JSONArray(txt);
-        } catch (Exception e) {
-            int a = txt.indexOf('['), z = txt.lastIndexOf(']');
-            if (a >= 0 && z > a) {
-                try { items = new JSONArray(txt.substring(a, z + 1)); } catch (Exception ignored) { }
-            }
-            if (items == null && txt.startsWith("{")) {
-                try { items = new JSONArray().put(new JSONObject(txt)); } catch (Exception ignored) { }
+            if ("tool_use".equals(b.optString("type"))) {
+                JSONObject in = b.optJSONObject("input");
+                if (in != null) items = in.optJSONArray("items");
+            } else if ("text".equals(b.optString("type"))) {
+                sb.append(b.optString("text"));
             }
         }
         if (items == null || items.length() == 0) {
-            StringBuilder names = new StringBuilder();
-            for (int i = 0; i < payload.length(); i++) {
-                if (i > 0) names.append(", ");
-                names.append(payload.getJSONObject(i).optString("symbol"));
-            }
-            JSONObject one = new JSONObject();
-            one.put("symbol", names.toString());
-            one.put("bias", "-");
-            one.put("summary", txt);
-            items = new JSONArray().put(one);
+            String txt = sb.toString().trim();
+            Prefs.log(c, "Haiku format maari vandhuchu (stop=" + stop + "): "
+                    + txt.substring(0, Math.min(150, txt.length())));
+            items = salvage(txt);
         }
+        if (items.length() == 0) {
+            throw new Exception("Haiku reply puriyala (stop=" + stop + "). Log paarunga.");
+        }
+        if ("max_tokens".equals(stop)) Prefs.log(c, "Haiku reply konjam cut aachu, kidaichadha mattum kaatturen");
         return items;
     }
 
@@ -312,6 +340,24 @@ public class Scanner {
             Prefs.log(c, "Scanner la " + rows.length() + " stocks");
 
             JSONObject today = Prefs.today(c);
+            // pazhaya version-la analysis fail aana combined row-ah remove panni, andha stocks-ah thirumba analyse pannu
+            JSONArray oldSigs = today.getJSONArray("signals");
+            JSONArray goodSigs = new JSONArray();
+            Set<String> redo = new HashSet<>();
+            for (int i = 0; i < oldSigs.length(); i++) {
+                JSONObject sg = oldSigs.getJSONObject(i);
+                String sy = sg.optString("symbol");
+                if (sy.contains(",")) { for (String x : sy.split(",")) redo.add(x.trim()); }
+                else goodSigs.put(sg);
+            }
+            if (!redo.isEmpty()) {
+                today.put("signals", goodSigs);
+                JSONArray keep = new JSONArray();
+                JSONArray old = today.getJSONArray("symbols");
+                for (int i = 0; i < old.length(); i++) if (!redo.contains(old.getString(i))) keep.put(old.getString(i));
+                today.put("symbols", keep);
+                Prefs.saveToday(c, today);
+            }
             JSONArray syms = today.getJSONArray("symbols");
             Set<String> seen = new HashSet<>();
             for (int i = 0; i < syms.length(); i++) seen.add(syms.getString(i));
