@@ -15,7 +15,7 @@ import android.widget.Toast;
 public class SettingsActivity extends Activity {
 
     EditText claude, token, chat, screener, clause, start, end, every, model;
-    CheckBox tgOn, notifOn;
+    CheckBox tgOn, notifOn, statusOn;
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -80,6 +80,7 @@ public class SettingsActivity extends Activity {
         model = field(root, "AI model", Prefs.model(this), false, false);
         tgOn = check(root, "Telegram alerts ON", Prefs.tgOn(this));
         notifOn = check(root, "Phone notification ON", Prefs.notifOn(this));
+        statusOn = check(root, "Ovvoru check-kum Telegram status message", Prefs.statusOn(this));
 
         Button save = new Button(this);
         save.setText("SAVE");
@@ -119,6 +120,7 @@ public class SettingsActivity extends Activity {
         Prefs.put(this, "model", model.getText().toString().trim());
         Prefs.putB(this, "tg_on", tgOn.isChecked());
         Prefs.putB(this, "notif_on", notifOn.isChecked());
+        Prefs.putB(this, "status_on", statusOn.isChecked());
         if (Prefs.running(this)) Sched.scheduleNext(this);
         Prefs.log(this, "Settings save aachu");
         Toast.makeText(this, "Save aachu ✅", Toast.LENGTH_SHORT).show();

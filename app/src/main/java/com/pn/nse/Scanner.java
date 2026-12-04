@@ -27,6 +27,8 @@ public class Scanner {
     static final String E_YELLOW = "\uD83D\uDFE1";
     static final String E_WARN = "\u26A0\uFE0F";
     static final String E_OK = "\u2705";
+    static final String E_ERR = "\u274C";
+    static final String E_LIST = "\uD83D\uDCCB";
 
     static {
         try {
@@ -341,6 +343,15 @@ public class Scanner {
                 if (manual) {
                     Notify.signal(c, "PN NSE", "Puthu signal illa (" + rows.length() + " stocks scanner la)");
                 }
+                if (Prefs.statusOn(c) || manual) {
+                    tg(c, E_OK + " <b>PN NSE check " + now + "</b>\n"
+                            + "Scanner-la " + rows.length() + " stocks"
+                            + (rows.length() > 0 ? ", ellaam already anuppiyaachu." : ".")
+                            + " Puthusaa edhuvum illa.\n"
+                            + "Inniki mottham: " + today.getJSONArray("signals").length() + " signals\n"
+                            + "Adutha check: " + nextStr(c));
+                }
+                summaryIfLast(c, manual);
                 return;
             }
 
@@ -377,6 +388,7 @@ public class Scanner {
                 plain.append(e).append(" ").append(sym).append(" - ").append(bias).append("\n");
             }
             msg.append("\n\n").append(E_WARN).append(" Idhu AI analysis mattum, urudhi illa. Stop-loss podunga.");
+            msg.append("\nAdutha check: ").append(nextStr(c));
             for (String s : newSyms) syms.put(s);
             Prefs.saveToday(c, today);
 
@@ -385,7 +397,56 @@ public class Scanner {
             }
             tg(c, msg.toString());
             Prefs.log(c, "Mudinjadhu");
+            summaryIfLast(c, manual);
         }
+    }
+
+    static String nextStr(Context c) {
+        try {
+            long now = System.currentTimeMillis();
+            long t = Sched.nextSlot(c, now + 60000L);
+            String d = Sched.fmt(t, "yyyy-MM-dd");
+            return d.equals(Sched.todayStr()) ? Sched.fmt(t, "HH:mm") : Sched.fmt(t, "EEE HH:mm");
+        } catch (Exception e) {
+            return "-";
+        }
+    }
+
+    // After the last check of the day, send a day summary once
+    static void summaryIfLast(Context c, boolean manual) {
+        try {
+            if (manual) return;
+            long t = Sched.nextSlot(c, System.currentTimeMillis() + 60000L);
+            if (Sched.fmt(t, "yyyy-MM-dd").equals(Sched.todayStr())) return;
+            if (Sched.todayStr().equals(Prefs.get(c, "summary_sent", ""))) return;
+            Prefs.put(c, "summary_sent", Sched.todayStr());
+            JSONArray sigs = Prefs.today(c).getJSONArray("signals");
+            int bull = 0, bear = 0, side = 0;
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < sigs.length(); i++) {
+                JSONObject s = sigs.getJSONObject(i);
+                String b = s.optString("bias", "").toLowerCase();
+                if (b.startsWith("bull")) bull++;
+                else if (b.startsWith("bear")) bear++;
+                else side++;
+                if (i > 0) names.append(", ");
+                names.append(emoji(s.optString("bias", ""))).append(" ").append(esc(s.optString("symbol")));
+            }
+            tg(c, E_LIST + " <b>PN NSE - Inniki summary</b>\n"
+                    + "Mottham " + sigs.length() + " signals: " + E_GREEN + " " + bull + " Bullish, "
+                    + E_RED + " " + bear + " Bearish, " + E_YELLOW + " " + side + " Sideways\n"
+                    + (names.length() > 0 ? names + "\n" : "")
+                    + "Adutha check: " + Sched.fmt(t, "EEE dd-MM HH:mm"));
+        } catch (Exception e) {
+            Prefs.log(c, "Summary error: " + e.getMessage());
+        }
+    }
+
+    static void errorMsg(Context c, String err) {
+        if (!Prefs.statusOn(c)) return;
+        tg(c, E_ERR + " <b>PN NSE check " + Sched.nowStr("HH:mm") + "</b>\n"
+                + esc(String.valueOf(err)) + "\n"
+                + "Adutha check: " + nextStr(c));
     }
 
     // Self-test without Claude / Telegram (used by CI emulator test)

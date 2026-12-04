@@ -37,6 +37,7 @@ public class ScanService extends Service {
                 else Scanner.run(this, manual);
             } catch (Throwable t) {
                 Prefs.log(this, "Error: " + t.getMessage());
+                if (!test && !dry) Scanner.errorMsg(this, t.getMessage());
                 if (manual) Notify.signal(this, "PN NSE error", String.valueOf(t.getMessage()));
             } finally {
                 if (wl.isHeld()) wl.release();

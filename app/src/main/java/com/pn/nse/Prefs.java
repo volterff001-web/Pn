@@ -33,6 +33,7 @@ public class Prefs {
     static boolean running(Context c) { return getB(c, "running", false); }
     static boolean tgOn(Context c) { return getB(c, "tg_on", true); }
     static boolean notifOn(Context c) { return getB(c, "notif_on", true); }
+    static boolean statusOn(Context c) { return getB(c, "status_on", true); }
 
     static synchronized JSONObject today(Context c) {
         String d = Sched.todayStr();
