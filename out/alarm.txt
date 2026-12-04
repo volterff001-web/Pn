@@ -1,0 +1,14 @@
+      whenElapsed=+8m59s163ms maxWhenElapsed=+9m59s163ms
+      listener=android.app.AlarmManager$ListenerWrapper@fc95d6b
+    RTC_WAKEUP #17: Alarm{ef590c8 type 0 origWhen 1796372400000 whenElapsed 925758 com.pn.nse}
+      tag=*walarm*:com.pn.nse/.AlarmReceiver
+      type=RTC_WAKEUP origWhen=2026-12-04 08:20:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x5
+      policyWhenElapsed: requester=+13m57s644ms app_standby=-5s136ms device_idle=-- battery_saver=-5s136ms tare=-5s136ms
+      whenElapsed=+13m57s644ms maxWhenElapsed=+13m57s644ms
+      operation=PendingIntent{35bc561: PendingIntentRecord{e3cc886 com.pn.nse broadcastIntent}}
+      idle-options=Bundle[{android.pendingIntent.backgroundActivityAllowed=false, android:broadcast.temporaryAppAllowlistReasonCode=302, android:broadcast.temporaryAppAllowlistDuration=10000, android:broadcast.temporaryAppAllowlistReason=, android:broadcast.temporaryAppAllowlistType=0, android:broadcast.flags=8}]
+    ELAPSED #18: Alarm{29e6547 type 3 origWhen 946448 whenElapsed 946448 com.google.android.configupdater}
+      tag=*alarm*:com.google.android.configupdater.DELAYED_FLAG_COMMIT
+      type=ELAPSED origWhen=+14m18s334ms window=+15m0s0ms repeatInterval=0 count=0 flags=0x0
+      policyWhenElapsed: requester=+14m18s334ms app_standby=-41s666ms device_idle=-- battery_saver=-41s666ms tare=-41s666ms
+      whenElapsed=+14m18s334ms maxWhenElapsed=+29m18s334ms
